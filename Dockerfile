@@ -11,7 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-# 数据卷：mountpoint=挂载点（容器内永远不直接写），volumes=两块后备卷，staging=暂存
+# 数据卷：mountpoint=挂载点（容器内永远不直接写），volumes=后备卷，staging=暂存
+# 每块卷在 packages/blobs 存放当前版+上一版 blob，manifest.json 持久化版本清单
 RUN mkdir -p /data/mountpoint /data/volumes /data/staging
 VOLUME ["/data"]
 

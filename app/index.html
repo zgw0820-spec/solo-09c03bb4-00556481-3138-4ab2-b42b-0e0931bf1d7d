@@ -8,7 +8,7 @@
   :root {
     --bg: #0f141b; --panel: #171e28; --panel2: #1e2733; --line: #2a3646;
     --txt: #dce4ee; --muted: #8aa0b6; --accent: #4da3ff; --green: #3ddc97;
-    --red: #ff6b6b; --amber: #ffb454;
+    --red: #ff6b6b; --amber: #ffb454; --purple: #b48cff;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--txt);
@@ -20,13 +20,14 @@
   .badge.ok { background: rgba(61,220,151,.15); color: var(--green); }
   .badge.off { background: rgba(255,107,107,.15); color: var(--red); }
   .badge.gen { background: rgba(77,163,255,.15); color: var(--accent); }
+  .badge.ep { background: rgba(180,140,255,.15); color: var(--purple); }
   main { padding: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1200px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
   .panel h2 { margin: 0 0 12px; font-size: 15px; color: var(--accent); }
   .full { grid-column: 1 / -1; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: top; }
   th { color: var(--muted); font-weight: 600; }
   tr.mounted td:first-child { border-left: 3px solid var(--green); }
   button, select, input { font: inherit; }
@@ -34,6 +35,7 @@
     border-radius: 6px; padding: 7px 14px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #08121f; font-weight: 600; }
+  button.warn { background: rgba(255,180,84,.15); border-color: var(--amber); color: var(--amber); }
   button.danger { color: var(--red); }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
@@ -42,8 +44,11 @@
   .muted { color: var(--muted); font-size: 12px; }
   .empty { color: var(--amber); }
   .staging { color: var(--amber); font-size: 12px; }
+  .cur { color: var(--green); font-weight: 600; }
+  .prev { color: var(--purple); }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); }
   .log { background: #0b1017; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
-    height: 220px; overflow-y: auto; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+    height: 240px; overflow-y: auto; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; }
   .log .e { white-space: pre-wrap; }
   .log .ok { color: var(--green); } .log .err { color: var(--red); } .log .info { color: var(--accent); }
   progress { width: 100%; height: 14px; }
@@ -57,6 +62,7 @@
   <h1>构建制品发布页</h1>
   <span id="mountBadge" class="badge off">未挂卷</span>
   <span id="genBadge" class="badge gen">generation: 0</span>
+  <span id="epochBadge" class="badge ep">卷 epoch: -</span>
   <span id="uploadBadge" class="badge gen">进行中上传: 0</span>
   <span style="flex:1"></span>
   <button onclick="refresh()">手动刷新</button>
@@ -80,11 +86,9 @@
   </section>
 
   <section class="panel">
-    <h2>按页面所见卷号上传构建包</h2>
+    <h2>按页面所见卷号上传同名构建包</h2>
     <div class="row">
-      <label>目标卷号
-        <select id="uploadVol"></select>
-      </label>
+      <label>目标卷号 <select id="uploadVol"></select></label>
     </div>
     <div class="row">
       <input type="text" id="filename" placeholder="制品文件名，如 app-1.0.tar.gz">
@@ -93,22 +97,28 @@
     </div>
     <progress id="prog" value="0" max="100" hidden></progress>
     <p class="muted">
-      未挂卷或卷号与当前挂载不符 → 服务端拒收（409）。<br>
-      新包完整发布前列表/下载仍只看到旧包；上传中换卷/卸载 → 本次上传退回，临时文件删除，不写新卷或空目录。
+      同名发布：新包成为<b>当前版</b>，被换下的包保留为<b>上一版</b>（再上一版淘汰）。<br>
+      未挂卷/卷号不符 → 409；上传中发生回退或换卷 → 本笔上传退回，临时文件删除。
     </p>
   </section>
 
   <section class="panel full">
-    <h2>卷与制品（当前挂载卷的制品可下载；.staging. 为未发布临时文件）</h2>
+    <h2>卷与制品（blobs=已提交的两版内容；.staging. 为未发布临时文件）</h2>
     <table>
-      <thead><tr><th>卷号</th><th>状态</th><th>正式制品数</th><th>总体积</th><th>临时文件（未发布）</th></tr></thead>
+      <thead><tr><th>卷号</th><th>状态</th><th>已提交 blob 数（当前版+上一版）</th><th>临时文件（未发布）</th></tr></thead>
       <tbody id="volBody"></tbody>
     </table>
-    <h2 style="margin-top:18px">当前挂载卷制品列表</h2>
+    <h2 style="margin-top:18px">当前挂载卷：制品两版与回退</h2>
     <table>
-      <thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>下载</th></tr></thead>
+      <thead><tr>
+        <th>文件名</th><th>revision</th><th>当前版（下载地址不变）</th><th>上一版</th><th>操作</th>
+      </tr></thead>
       <tbody id="artBody"></tbody>
     </table>
+    <p class="muted">
+      回退把当前版与上一版<b>互换</b>，不重传数据；按钮携带页面所见的
+      <code>revision</code> 与 <code>current_blob</code>，服务端核对不符时返回 409 并提示刷新，不执行回退。
+    </p>
   </section>
 
   <section class="panel full">
@@ -130,9 +140,16 @@ function log(msg, kind = "info") {
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.detail || ("HTTP " + r.status));
+  if (!r.ok) {
+    const err = new Error(data.detail || ("HTTP " + r.status));
+    err.stale = !!data.stale;
+    err.status = r.status;
+    throw err;
+  }
   return data;
 }
+function post(body) { return {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}; }
+
 async function refresh() {
   try {
     const s = await api("/api/status");
@@ -141,6 +158,7 @@ async function refresh() {
     $("mountBadge").textContent = s.mounted ? ("已挂载 " + s.mounted) : "未挂卷";
     $("mountBadge").className = "badge " + (s.mounted ? "ok" : "off");
     $("genBadge").textContent = "generation: " + s.generation;
+    $("epochBadge").textContent = "卷 epoch: " + (a.volume_epoch ?? "-");
     $("uploadBadge").textContent = "进行中上传: " + s.active_uploads;
     $("mpPath").textContent = mp.mountpoint;
     $("mpEntries").textContent = JSON.stringify(mp.entries) + (mp.empty ? "（空）" : "");
@@ -154,20 +172,44 @@ async function refresh() {
       <tr class="${s.mounted === v.volume_id ? "mounted" : ""}">
         <td>${v.volume_id}</td>
         <td>${s.mounted === v.volume_id ? '<span style="color:var(--green)">● 挂载中</span>' : "—"}</td>
-        <td>${v.artifact_count}</td>
-        <td>${v.total_bytes} B</td>
+        <td>${v.blob_count}</td>
         <td class="staging">${v.staging_files.length ? v.staging_files.join(", ") : "—"}</td>
-      </tr>`).join("") || '<tr><td colspan="5" class="empty">暂无卷</td></tr>';
+      </tr>`).join("") || '<tr><td colspan="4" class="empty">暂无卷</td></tr>';
 
     $("artBody").innerHTML = (a.artifacts || []).map(f => `
       <tr>
-        <td>${f.filename}</td><td>${f.size} B</td>
-        <td>${new Date(f.mtime * 1000).toLocaleString()}</td>
-        <td><a class="dl" href="/api/artifacts/download/${encodeURIComponent(f.filename)}">下载旧/当前包</a></td>
+        <td>${f.filename}</td>
+        <td>${f.revision}</td>
+        <td>
+          <div class="cur">当前版 · ${f.current_size ?? "-"} B</div>
+          <div class="mono">${f.current_blob ?? "-"}</div>
+          <a class="dl" href="/api/artifacts/download/${encodeURIComponent(f.filename)}">下载当前版</a>
+        </td>
+        <td>${f.previous_blob ? `
+          <div class="prev">上一版 · ${f.previous_size ?? "-"} B</div>
+          <div class="mono">${f.previous_blob}</div>` : '<span class="muted">无</span>'}</td>
+        <td>${f.can_rollback ? `
+          <button class="warn" onclick='rollback(${JSON.stringify({
+            volume_id: a.mounted, filename: f.filename,
+            revision: f.revision, current_blob: f.current_blob})})'>回退（两版互换）</button>`
+          : '<button disabled>无上一版</button>'}</td>
       </tr>`).join("") ||
-      `<tr><td colspan="4" class="empty">${s.mounted ? "该卷暂无已发布制品" : "未挂卷"}</td></tr>`;
+      `<tr><td colspan="5" class="empty">${s.mounted ? "该卷暂无已发布制品" : "未挂卷"}</td></tr>`;
   } catch (e) { log("刷新失败: " + e.message, "err"); }
 }
+
+async function rollback(view) {
+  if (!confirm(`确认把 ${view.filename} 回退为上一版？（当前版与上一版互换）`)) return;
+  try {
+    const r = await api("/api/artifacts/rollback", post(view));
+    log(`回退成功 ${view.filename}：新 revision=${r.artifact.revision}，当前 blob=${r.artifact.current_blob}`, "ok");
+  } catch (e) {
+    if (e.status === 409) log("回退被拒：" + e.message + "（请刷新页面）", "err");
+    else log("回退失败: " + e.message, "err");
+  }
+  refresh();
+}
+
 async function mount() {
   try { const v = $("volSelect").value; const r = await api("/api/mount", post({volume_id: v}));
     log("挂载 " + v + " -> generation " + r.generation, "ok"); refresh(); }
@@ -183,7 +225,6 @@ async function swap() {
     log("换卷 -> " + v + "（原 " + r.previous + "）generation " + r.generation, "ok"); refresh(); }
   catch (e) { log(e.message, "err"); }
 }
-function post(body) { return {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}; }
 function upload() {
   const file = $("file").files[0], volume_id = $("uploadVol").value;
   const filename = $("filename").value.trim() || (file && file.name);
@@ -196,12 +237,17 @@ function upload() {
   };
   xhr.onload = () => {
     $("prog").hidden = true;
-    if (xhr.status === 200) { log("发布成功: " + filename + " -> " + volume_id, "ok"); }
-    else { let m = xhr.statusText; try { m = JSON.parse(xhr.responseText).detail; } catch {} log("上传被拒收/回滚: " + m, "err"); }
+    if (xhr.status === 200) {
+      const r = JSON.parse(xhr.responseText);
+      log(`发布成功: ${filename} -> ${volume_id} revision=${r.revision}（上一版保留）`, "ok");
+    } else {
+      let m = xhr.statusText; try { m = JSON.parse(xhr.responseText).detail; } catch {}
+      log("上传被拒收/回滚: " + m, "err");
+    }
     refresh();
   };
-  xhr.onerror = () => { $("prog").hidden = true; log("网络错误", "err"); };
-  log("开始上传 " + filename + " 到 " + volume_id + "（此时可去点换卷/卸载）");
+  xhr.onerror = () => { $("prog").hidden = true; log("网络错误（若进程被中断，重新挂卷后将只看到提交前或完整提交后的状态）", "err"); };
+  log("开始上传 " + filename + " 到 " + volume_id + "（此时仍可回退/换卷/卸载）");
   xhr.send(file);
 }
 setInterval(() => { if ($("autoRefresh").checked) refresh(); }, 2000);

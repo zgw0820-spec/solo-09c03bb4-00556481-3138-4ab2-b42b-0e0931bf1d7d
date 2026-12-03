@@ -1,13 +1,14 @@
 services:
   artifact-server:
     build: .
-    image: artifact-release:1.0
+    image: artifact-release:2.0
     container_name: artifact-release
     ports:
       - "8000:8000"
     volumes:
       # 同一宿主目录模拟同一挂载点：mountpoint 是挂载点空目录，
-      # volumes/vol-1、volumes/vol-2 是可“换挂”的两块卷
+      # volumes/vol-1、volumes/vol-2 是可“换挂”的两块卷；
+      # 每卷 packages/blobs 存两版制品、manifest.json 是权威版本清单
       - ./data:/data
     restart: unless-stopped
     healthcheck:
