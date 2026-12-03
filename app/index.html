@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>构建制品发布页</title>
+<style>
+  :root {
+    --bg: #0f141b; --panel: #171e28; --panel2: #1e2733; --line: #2a3646;
+    --txt: #dce4ee; --muted: #8aa0b6; --accent: #4da3ff; --green: #3ddc97;
+    --red: #ff6b6b; --amber: #ffb454;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--txt);
+    font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex;
+    align-items: center; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; }
+  .badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .badge.ok { background: rgba(61,220,151,.15); color: var(--green); }
+  .badge.off { background: rgba(255,107,107,.15); color: var(--red); }
+  .badge.gen { background: rgba(77,163,255,.15); color: var(--accent); }
+  main { padding: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 1200px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .panel h2 { margin: 0 0 12px; font-size: 15px; color: var(--accent); }
+  .full { grid-column: 1 / -1; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 600; }
+  tr.mounted td:first-child { border-left: 3px solid var(--green); }
+  button, select, input { font: inherit; }
+  button { background: var(--panel2); color: var(--txt); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #08121f; font-weight: 600; }
+  button.danger { color: var(--red); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  select, input[type=text] { background: var(--panel2); border: 1px solid var(--line);
+    color: var(--txt); border-radius: 6px; padding: 7px 10px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .empty { color: var(--amber); }
+  .staging { color: var(--amber); font-size: 12px; }
+  .log { background: #0b1017; border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+    height: 220px; overflow-y: auto; font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+  .log .e { white-space: pre-wrap; }
+  .log .ok { color: var(--green); } .log .err { color: var(--red); } .log .info { color: var(--accent); }
+  progress { width: 100%; height: 14px; }
+  a.dl { color: var(--accent); text-decoration: none; }
+  a.dl:hover { text-decoration: underline; }
+  code { background: var(--panel2); padding: 1px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>构建制品发布页</h1>
+  <span id="mountBadge" class="badge off">未挂卷</span>
+  <span id="genBadge" class="badge gen">generation: 0</span>
+  <span id="uploadBadge" class="badge gen">进行中上传: 0</span>
+  <span style="flex:1"></span>
+  <button onclick="refresh()">手动刷新</button>
+  <label class="muted"><input type="checkbox" id="autoRefresh" checked> 每 2 秒自动刷新</label>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>挂载控制（同一挂载点）</h2>
+    <div class="row">
+      <select id="volSelect"></select>
+      <button class="primary" onclick="mount()">挂载</button>
+      <button class="primary" onclick="swap()">换卷（上传中也可点）</button>
+      <button class="danger" onclick="unmount()">卸载（脱挂）</button>
+    </div>
+    <p class="muted">
+      挂载点：<code id="mpPath">…</code><br>
+      挂载点目录实际内容：<code id="mpEntries">[]</code>
+      —— 应用从不直接写挂载点，脱挂后露出的空目录保持为空，不会占满系统盘。
+    </p>
+  </section>
+
+  <section class="panel">
+    <h2>按页面所见卷号上传构建包</h2>
+    <div class="row">
+      <label>目标卷号
+        <select id="uploadVol"></select>
+      </label>
+    </div>
+    <div class="row">
+      <input type="text" id="filename" placeholder="制品文件名，如 app-1.0.tar.gz">
+      <input type="file" id="file">
+      <button class="primary" onclick="upload()">上传并发布</button>
+    </div>
+    <progress id="prog" value="0" max="100" hidden></progress>
+    <p class="muted">
+      未挂卷或卷号与当前挂载不符 → 服务端拒收（409）。<br>
+      新包完整发布前列表/下载仍只看到旧包；上传中换卷/卸载 → 本次上传退回，临时文件删除，不写新卷或空目录。
+    </p>
+  </section>
+
+  <section class="panel full">
+    <h2>卷与制品（当前挂载卷的制品可下载；.staging. 为未发布临时文件）</h2>
+    <table>
+      <thead><tr><th>卷号</th><th>状态</th><th>正式制品数</th><th>总体积</th><th>临时文件（未发布）</th></tr></thead>
+      <tbody id="volBody"></tbody>
+    </table>
+    <h2 style="margin-top:18px">当前挂载卷制品列表</h2>
+    <table>
+      <thead><tr><th>文件名</th><th>大小</th><th>修改时间</th><th>下载</th></tr></thead>
+      <tbody id="artBody"></tbody>
+    </table>
+  </section>
+
+  <section class="panel full">
+    <h2>操作日志</h2>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function log(msg, kind = "info") {
+  const box = $("log");
+  const line = document.createElement("div");
+  line.className = "e " + kind;
+  line.textContent = new Date().toLocaleTimeString() + "  " + msg;
+  box.appendChild(line);
+  box.scrollTop = box.scrollHeight;
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || ("HTTP " + r.status));
+  return data;
+}
+async function refresh() {
+  try {
+    const s = await api("/api/status");
+    const a = await api("/api/artifacts");
+    const mp = await api("/api/mountpoint");
+    $("mountBadge").textContent = s.mounted ? ("已挂载 " + s.mounted) : "未挂卷";
+    $("mountBadge").className = "badge " + (s.mounted ? "ok" : "off");
+    $("genBadge").textContent = "generation: " + s.generation;
+    $("uploadBadge").textContent = "进行中上传: " + s.active_uploads;
+    $("mpPath").textContent = mp.mountpoint;
+    $("mpEntries").textContent = JSON.stringify(mp.entries) + (mp.empty ? "（空）" : "");
+
+    const opts = s.volumes.map(v => `<option value="${v.volume_id}">${v.volume_id}</option>`).join("");
+    $("volSelect").innerHTML = opts || '<option value="">(无卷)</option>';
+    $("uploadVol").innerHTML = opts || '<option value="">(无卷)</option>';
+    if (s.mounted) { $("uploadVol").value = s.mounted; $("volSelect").value = s.mounted; }
+
+    $("volBody").innerHTML = s.volumes.map(v => `
+      <tr class="${s.mounted === v.volume_id ? "mounted" : ""}">
+        <td>${v.volume_id}</td>
+        <td>${s.mounted === v.volume_id ? '<span style="color:var(--green)">● 挂载中</span>' : "—"}</td>
+        <td>${v.artifact_count}</td>
+        <td>${v.total_bytes} B</td>
+        <td class="staging">${v.staging_files.length ? v.staging_files.join(", ") : "—"}</td>
+      </tr>`).join("") || '<tr><td colspan="5" class="empty">暂无卷</td></tr>';
+
+    $("artBody").innerHTML = (a.artifacts || []).map(f => `
+      <tr>
+        <td>${f.filename}</td><td>${f.size} B</td>
+        <td>${new Date(f.mtime * 1000).toLocaleString()}</td>
+        <td><a class="dl" href="/api/artifacts/download/${encodeURIComponent(f.filename)}">下载旧/当前包</a></td>
+      </tr>`).join("") ||
+      `<tr><td colspan="4" class="empty">${s.mounted ? "该卷暂无已发布制品" : "未挂卷"}</td></tr>`;
+  } catch (e) { log("刷新失败: " + e.message, "err"); }
+}
+async function mount() {
+  try { const v = $("volSelect").value; const r = await api("/api/mount", post({volume_id: v}));
+    log("挂载 " + v + " -> generation " + r.generation, "ok"); refresh(); }
+  catch (e) { log(e.message, "err"); }
+}
+async function unmount() {
+  try { const r = await api("/api/unmount", post({}));
+    log("卸载（脱挂），原卷 " + r.previous + " -> generation " + r.generation, "ok"); refresh(); }
+  catch (e) { log(e.message, "err"); }
+}
+async function swap() {
+  try { const v = $("volSelect").value; const r = await api("/api/swap", post({volume_id: v}));
+    log("换卷 -> " + v + "（原 " + r.previous + "）generation " + r.generation, "ok"); refresh(); }
+  catch (e) { log(e.message, "err"); }
+}
+function post(body) { return {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}; }
+function upload() {
+  const file = $("file").files[0], volume_id = $("uploadVol").value;
+  const filename = $("filename").value.trim() || (file && file.name);
+  if (!file || !filename) { log("请选择文件并填写文件名", "err"); return; }
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/artifacts/upload?volume_id=" + encodeURIComponent(volume_id) +
+    "&filename=" + encodeURIComponent(filename));
+  xhr.upload.onprogress = (e) => {
+    const p = $("prog"); p.hidden = false; p.value = e.lengthComputable ? e.loaded / e.total * 100 : 0;
+  };
+  xhr.onload = () => {
+    $("prog").hidden = true;
+    if (xhr.status === 200) { log("发布成功: " + filename + " -> " + volume_id, "ok"); }
+    else { let m = xhr.statusText; try { m = JSON.parse(xhr.responseText).detail; } catch {} log("上传被拒收/回滚: " + m, "err"); }
+    refresh();
+  };
+  xhr.onerror = () => { $("prog").hidden = true; log("网络错误", "err"); };
+  log("开始上传 " + filename + " 到 " + volume_id + "（此时可去点换卷/卸载）");
+  xhr.send(file);
+}
+setInterval(() => { if ($("autoRefresh").checked) refresh(); }, 2000);
+refresh();
+</script>
+</body>
+</html>

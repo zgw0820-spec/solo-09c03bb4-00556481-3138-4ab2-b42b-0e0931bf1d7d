@@ -1,0 +1,17 @@
+services:
+  artifact-server:
+    build: .
+    image: artifact-release:1.0
+    container_name: artifact-release
+    ports:
+      - "8000:8000"
+    volumes:
+      # 同一宿主目录模拟同一挂载点：mountpoint 是挂载点空目录，
+      # volumes/vol-1、volumes/vol-2 是可“换挂”的两块卷
+      - ./data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/status', timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
